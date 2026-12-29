@@ -1,0 +1,688 @@
+import streamlit as st
+import os
+import json
+import re
+import html
+from datetime import datetime
+
+# Try to import google-generativeai. If not available, fall back to Demo Mode.
+try:
+    import google.generativeai as genai
+    GEMINI_AVAILABLE = True
+except ImportError:
+    GEMINI_AVAILABLE = False
+
+HISTORY_FILE = "search_history.json"
+
+st.set_page_config(
+    page_title="Aegis AI Study Companion",
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Custom CSS to elevate UI aesthetics
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Inter', sans-serif;
+}
+.main-header {
+    background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-weight: 800;
+    font-size: 2.8rem;
+    margin-bottom: 0.5rem;
+}
+.sub-header {
+    color: #6B7280;
+    font-size: 1.1rem;
+    margin-bottom: 1.5rem;
+}
+.flashcard-box {
+    background: linear-gradient(145deg, #1E1B4B 0%, #311042 100%);
+    border: 2px solid #3818CF;
+    border-radius: 16px;
+    padding: 2.5rem;
+    text-align: center;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    box-shadow: 0 10px 25px 5px rgba(0, 0, 0, 0.3);
+    margin: 1.5rem 0;
+    transition: transform 0.3s ease;
+}
+.flashcard-box:hover {
+    transform: translateY(-2px);
+}
+.flashcard-text {
+    font-size: 1.4rem;
+    font-weight: 600;
+    color: #F3F4F6;
+    line-height: 1.5;
+}
+.tag {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    margin-right: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+.tag-blue { background-color: #DBEAFE; color: #1E40AF; }
+.tag-purple { background-color: #F3E8FF; color: #6B21A8; }
+.tag-green { background-color: #D1FAE5; color: #065F46; }
+@media (prefers-color-scheme: dark) {
+    .tag-blue { background-color: #1E3A8A; color: #93C5FD; }
+    .tag-purple { background-color: #581C87; color: #E9D5FF; }
+    .tag-green { background-color: #064E3B; color: #6EE7B7; }
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ----------------------------------------------------------------------------
+# Search history persistence
+# ----------------------------------------------------------------------------
+def load_history():
+    """Load saved searches from disk (newest first). Returns [] on any problem."""
+    try:
+        if os.path.exists(HISTORY_FILE):
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return data
+    except Exception:
+        pass
+    return []
+
+
+def save_history(history):
+    """Write the search history to disk."""
+    try:
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        st.warning(f"Could not save search history to disk: {e}")
+
+
+# ----------------------------------------------------------------------------
+# Session state
+# ----------------------------------------------------------------------------
+if "api_key" not in st.session_state:
+    st.session_state.api_key = ""
+if "use_demo" not in st.session_state:
+    st.session_state.use_demo = True
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = [
+        {"role": "assistant", "content": "Hi there! I am your AI Study Buddy. Ask me to explain a formula, query a concept, or test your knowledge!"}
+    ]
+if "active_flashcards" not in st.session_state:
+    st.session_state.active_flashcards = []
+if "current_fc_index" not in st.session_state:
+    st.session_state.current_fc_index = 0
+if "fc_flipped" not in st.session_state:
+    st.session_state.fc_flipped = False
+if "current_quiz" not in st.session_state:
+    st.session_state.current_quiz = []
+if "quiz_answers" not in st.session_state:
+    st.session_state.quiz_answers = {}
+if "quiz_submitted" not in st.session_state:
+    st.session_state.quiz_submitted = False
+# New: search state
+if "search_history" not in st.session_state:
+    st.session_state.search_history = load_history()
+if "last_search" not in st.session_state:
+    st.session_state.last_search = None
+if "pending_query" not in st.session_state:
+    st.session_state.pending_query = None
+
+
+def configure_gemini(api_key):
+    """Configures the Google Gemini model with the user's API Key."""
+    if not api_key:
+        return False
+    try:
+        genai.configure(api_key=api_key)
+        return True
+    except Exception as e:
+        st.error(f"Error configuring API Key: {e}")
+        return False
+
+
+def generate_mock_response(prompt):
+    """Generates context-aware, structured mock responses so the app stays
+    usable offline or without API keys."""
+    p_lower = prompt.lower()
+
+    # 0. Quick search handler (new)
+    if prompt.startswith("SEARCH QUERY:"):
+        query = prompt.replace("SEARCH QUERY:", "", 1).strip().split("\n")[0]
+        return f"""### Quick Answer: {query}
+
+*(Demo Mode - connect a Gemini API key for real answers.)*
+
+**Overview**
+This is a placeholder summary for **{query}**. In live mode, you would get a concise, accurate explanation here.
+
+**Key points to remember**
+* The core definition or idea behind the topic
+* The main mechanism, formula, or timeline
+* A common misconception to avoid
+
+**Next step:** try the Flashcard or Quiz tab with this topic to lock it in."""
+
+    # 1. Flashcard JSON generation handler
+    if "flashcard" in p_lower or "json" in p_lower:
+        topic = "the subject"
+        match = re.search(r"(?:topic|about)\s+'?(.+?)'?$", prompt.strip(), re.IGNORECASE)
+        if match:
+            topic = match.group(1)
+        return json.dumps([
+            {"front": f"Core Definition of {topic.title()}", "back": f"The primary conceptual model, framework, or foundation establishing {topic.title()}."},
+            {"front": f"Key Mechanism / Principle in {topic.title()}", "back": "The active system, process, or mathematical formula that drives this subject's function."},
+            {"front": f"Common Misconception about {topic.title()}", "back": "What beginners usually get wrong, and the refined truth behind the process."},
+            {"front": f"Practical Application of {topic.title()}", "back": "How researchers, engineers, or historians implement this concept in the real world."}
+        ])
+
+    # 2. Quiz generation handler
+    if "quiz" in p_lower or "mcq" in p_lower:
+        return json.dumps([
+            {
+                "question": "Which of the following best describes the core structural advantage of this concept?",
+                "options": ["Maximum operational efficiency with minimal overhead", "Simplicity and lack of moving parts", "Complete decoupling of logical layers", "Strict adherence to static linear rules"],
+                "answer": "Maximum operational efficiency with minimal overhead",
+                "explanation": "This approach is selected because it balances computational complexity with real-world architectural needs."
+            },
+            {
+                "question": "What is the primary bottleneck or challenge associated with this topic?",
+                "options": ["Scalability limitations under extreme load", "Steep initial learning curve", "Incompatibility with legacy standard practices", "High susceptibility to noise and logical divergence"],
+                "answer": "Scalability limitations under extreme load",
+                "explanation": "Scaling challenges typically emerge due to state synchronization across distributed network pipelines."
+            },
+            {
+                "question": "In what scenario would an expert advise AGAINST using this framework?",
+                "options": ["In high-concurrency real-time environments", "In simple, single-use utility functions", "When working with legacy, immutable architectures", "When extreme precision and deterministic outputs are vital"],
+                "answer": "When working with legacy, immutable architectures",
+                "explanation": "Attempting to wrap modern fluid processes around highly strict, legacy infrastructures generates extreme technical debt."
+            }
+        ])
+
+    # 3. Study Planner timeline generator
+    if "plan" in p_lower or "schedule" in p_lower:
+        return """### Custom Dynamic Study Plan
+Here is your tailored, scientifically optimized study schedule built using the **Pomodoro** and **Active Recall** techniques:
+
+| Phase | Focus Block | Duration | Dynamic Study Strategy |
+| :--- | :--- | :--- | :--- |
+| **01: Foundation** | Core terminology & conceptual framework | 45 Mins | Mindmapping & concept simplification (ELI5 method) |
+| **02: Deep Dive** | Mechanistic steps, formulas, or key dates | 60 Mins | Active recall flashcards & drawing process diagrams from memory |
+| **03: Practice** | Applying theories to tough sample scenarios | 45 Mins | Solve 3 mock exam questions under strict time conditions |
+| **04: Consolidation** | Reviewing errors & filling knowledge gaps | 30 Mins | Feynman Technique: Speak the explanation out loud |
+
+**Key Pro-Tips for this Subject:**
+* **Space your repetition:** Review this material again in exactly 24 hours, then again in 3 days.
+* **Avoid passive reading:** Do not just highlight text. Cover definitions and force your brain to retrieve them."""
+
+    # 4. ELI5 / Concept simplifier handler
+    if "explain" in p_lower or "simplify" in p_lower:
+        return """### Simplified Conceptual Breakdown
+Let's break this down into terms anyone can understand!
+
+#### 1. The Core Analogy
+Think of this concept like an **organized post office**. Instead of putting all packages in one giant pile, the post office sorts them into individual zip-code bins so delivery drivers can find exactly what they need instantly.
+
+#### 2. How it works step-by-step:
+* **The Input:** Raw, complex information arrives at the door.
+* **The Processor:** The system acts like a smart mail clerk, scanning key tags and metadata.
+* **The Output:** Highly organized, bite-sized components ready for fast deployment.
+
+#### 3. Why this matters:
+Without this structure, systems (or your brain) experience extreme cognitive overload, causing key elements to be lost in transit."""
+
+    # 5. Default General Conversational Chat
+    return f"Excellent question! Regarding your query on **'{prompt}'**: This represents a central pillar of the subject. Typically, academic professionals approach this by separating the logical foundation from its external variables. Is there a specific formula, application, or historical context within this that you would like me to unpack?"
+
+
+def call_ai(prompt, system_instruction="You are a helpful, highly knowledgeable AI academic tutor."):
+    """Dispatches request to Gemini if API key is provided, otherwise generates
+    mock/demo fallback responses."""
+    if not st.session_state.use_demo and st.session_state.api_key and GEMINI_AVAILABLE:
+        try:
+            configure_gemini(st.session_state.api_key)
+            model = genai.GenerativeModel(
+                model_name="gemini-1.5-flash",
+                system_instruction=system_instruction
+            )
+            response = model.generate_content(prompt)
+            return response.text
+        except Exception as e:
+            st.error(f"Gemini API Error: {e}. Falling back to demo mode.")
+            return generate_mock_response(prompt)
+    else:
+        return generate_mock_response(prompt)
+
+
+def run_search(query):
+    """Run a quick search, store it in history, and remember it as the last result."""
+    query = query.strip()
+    if not query:
+        return
+    with st.spinner("Searching..."):
+        answer = call_ai(
+            f"SEARCH QUERY: {query}\nGive a clear, accurate, concise study-friendly answer in markdown.",
+            "You are a precise academic search assistant. Give concise, well-structured, accurate answers for students."
+        )
+    entry = {
+        "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
+        "query": query,
+        "answer": answer,
+        "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+    }
+    st.session_state.search_history.insert(0, entry)
+    st.session_state.search_history = st.session_state.search_history[:200]  # cap size
+    save_history(st.session_state.search_history)
+    st.session_state.last_search = entry
+
+
+# ----------------------------------------------------------------------------
+# Sidebar
+# ----------------------------------------------------------------------------
+with st.sidebar:
+    st.image("https://img.icons8.com/gradient/100/graduation-cap.png", width=70)
+    st.title("Aegis Study AI")
+    st.write("Your unified, intelligent learning assistant.")
+    st.markdown("---")
+
+    st.subheader("System Configuration")
+    use_demo = st.checkbox("Enable Demo Mode (No Key Needed)", value=st.session_state.use_demo)
+    st.session_state.use_demo = use_demo
+
+    if not use_demo:
+        api_key_input = st.text_input("Enter Gemini API Key:", type="password", value=st.session_state.api_key)
+        st.session_state.api_key = api_key_input
+        st.markdown("[Get a free Gemini API Key here](https://aistudio.google.com/)")
+        if not api_key_input:
+            st.info("Please insert your API key or check 'Enable Demo Mode' to try out the workspace.")
+    else:
+        st.success("Demo Mode Active! Using mock intelligence.")
+
+    st.markdown("---")
+    st.subheader("Study Techniques Built-In")
+    st.markdown("""
+    * **Feynman Method (ELI5)**
+    * **Active Recall Flashcards**
+    * **Pomodoro Timeline Schedules**
+    * **Generative Self-Testing**
+    """)
+    st.markdown("---")
+    st.metric("Saved searches", len(st.session_state.search_history))
+    st.caption("Aegis AI Study Companion © 2026")
+
+# ----------------------------------------------------------------------------
+# Main header + NEW global search bar
+# ----------------------------------------------------------------------------
+st.markdown('<div class="main-header">Aegis AI Study Companion</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-header">Leverage advanced generative intelligence to simplify complex ideas, test your recall, and plan productive study sessions.</div>', unsafe_allow_html=True)
+
+with st.form("search_form", clear_on_submit=True):
+    sc1, sc2 = st.columns([6, 1])
+    with sc1:
+        search_query = st.text_input(
+            "Search",
+            placeholder="🔍 Search any topic, formula, or question...",
+            label_visibility="collapsed"
+        )
+    with sc2:
+        search_submitted = st.form_submit_button("Search", type="primary", use_container_width=True)
+
+# A query comes either from the form or from "Search again" in the history tab
+query_to_run = None
+if st.session_state.pending_query:
+    query_to_run = st.session_state.pending_query
+    st.session_state.pending_query = None
+elif search_submitted and search_query.strip():
+    query_to_run = search_query
+
+if query_to_run:
+    run_search(query_to_run)
+
+if st.session_state.last_search:
+    result = st.session_state.last_search
+    with st.container(border=True):
+        top_l, top_r = st.columns([8, 1])
+        with top_l:
+            st.markdown(f"**🔎 {result['query']}**  \n<span style='color:#6B7280;font-size:0.85rem'>{result['timestamp']} · saved to Search History</span>", unsafe_allow_html=True)
+        with top_r:
+            if st.button("Close", key="close_last_search"):
+                st.session_state.last_search = None
+                st.rerun()
+        st.markdown(result["answer"])
+
+# ----------------------------------------------------------------------------
+# Tabs (new 6th tab: Search History)
+# ----------------------------------------------------------------------------
+tab_eli5, tab_flashcard, tab_quiz, tab_planner, tab_chat, tab_history = st.tabs([
+    "💡 Concept Simplifier (ELI5)",
+    "🎴 Flashcard Generator",
+    "📝 Dynamic Quizzes",
+    "📅 Study Planner",
+    "🤖 AI Study Buddy",
+    "🕘 Search History"
+])
+
+# --- TAB 1: ELI5 ---
+with tab_eli5:
+    st.header("Concept Simplifier (Explain Like I'm 5)")
+    st.write("Struggling with a dense, confusing academic topic? Paste the term or textbook paragraph below, select your desired complexity level, and let our AI translate it into ultra-simple analogies.")
+
+    col1, col2 = st.columns([1, 1])
+    with col1:
+        st.markdown("### Input Complex Topic")
+        complex_topic = st.text_area(
+            "Paste text, theory, or concept here:",
+            height=200,
+            placeholder="e.g., Quantum Entanglement, Photosynthesis Light-Dependent Reactions, Black-Scholes Model, recursion in programming..."
+        )
+        target_audience = st.select_slider(
+            "Target Explanation Level:",
+            options=["5-Year-Old (Fun Analogy)", "Middle Schooler (Visual)", "High Schooler (Structured)", "Undergraduate (Academic but Clear)"]
+        )
+        simplify_btn = st.button("Simplify Concept", type="primary")
+
+    with col2:
+        st.markdown("### Simplified Intuition")
+        if simplify_btn and complex_topic:
+            with st.spinner("Deconstructing concept & formulating analogies..."):
+                prompt = f"Explain the following complex topic to a {target_audience}: '{complex_topic}'. Use highly creative real-world analogies, step-by-step walkthroughs, and highlight why it matters. Format using markdown."
+                simplified_response = call_ai(prompt, "You are a master teacher who excels at making highly dense scientific, mathematical, and historical topics incredibly easy to visualize and understand.")
+            with st.container(border=True):
+                st.markdown(simplified_response)
+        elif not complex_topic:
+            st.info("Input a topic on the left to generate an intuitive breakdown.")
+
+# --- TAB 2: FLASHCARDS ---
+with tab_flashcard:
+    st.header("Smart Flashcard Deck Generator")
+    st.write("Convert any study material into interactive flashcards. Click cards to flip them and test your active recall!")
+
+    col_fc_left, col_fc_right = st.columns([1, 1.2])
+    with col_fc_left:
+        st.markdown("### Generate New Deck")
+        fc_topic = st.text_input("Enter Topic or paste study notes:", placeholder="e.g., Mitosis steps, French Revolution causes, Big O notation")
+        card_count = st.slider("Number of cards to generate:", 3, 10, 5)
+        generate_fc_btn = st.button("Generate Flashcards", type="primary")
+
+        if generate_fc_btn and fc_topic:
+            with st.spinner("Generating active-recall cards..."):
+                prompt = (
+                    f"Create a list of {card_count} flashcards for study topic '{fc_topic}'. "
+                    f"Format the output strictly as a JSON array of objects, where each object has exactly two keys: "
+                    f"'front' (the question/concept/term) and 'back' (the core answer/definition). "
+                    f"Do not include any extra introductory text or code blocks. Output ONLY raw parseable JSON."
+                )
+                raw_json = call_ai(prompt, "You are an educational designer who builds effective active-recall flashcard decks.")
+
+                cleaned_json = raw_json.strip()
+                if cleaned_json.startswith("```json"):
+                    cleaned_json = cleaned_json[7:]
+                if cleaned_json.endswith("```"):
+                    cleaned_json = cleaned_json[:-3]
+                cleaned_json = cleaned_json.strip()
+
+                try:
+                    st.session_state.active_flashcards = json.loads(cleaned_json)
+                    st.session_state.current_fc_index = 0
+                    st.session_state.fc_flipped = False
+                    st.success(f"Successfully generated {len(st.session_state.active_flashcards)} flashcards!")
+                except Exception:
+                    st.error("Failed to parse AI generated flashcards. Loading backup demo deck.")
+                    st.session_state.active_flashcards = json.loads(generate_mock_response(f"flashcard about {fc_topic}"))
+                    st.session_state.current_fc_index = 0
+                    st.session_state.fc_flipped = False
+
+    with col_fc_right:
+        st.markdown("### Interactive Study Box")
+        if st.session_state.active_flashcards:
+            total_cards = len(st.session_state.active_flashcards)
+            curr_idx = st.session_state.current_fc_index
+            card = st.session_state.active_flashcards[curr_idx]
+
+            st.progress((curr_idx + 1) / total_cards)
+            st.write(f"**Card {curr_idx + 1} of {total_cards}**")
+
+            card_content = html.escape(str(card['back'] if st.session_state.fc_flipped else card['front']))
+            side_label = "ANSWER (BACK)" if st.session_state.fc_flipped else "? QUESTION (FRONT)"
+            bg_gradient = "linear-gradient(135deg, #1E1B4B 0%, #311042 100%)" if not st.session_state.fc_flipped else "linear-gradient(135deg, #064E3B 0%, #065F46 100%)"
+
+            st.markdown(f"""
+            <div style="background: {bg_gradient}; border: 2px solid #3818CF;" class="flashcard-box">
+                <span style="font-size: 0.8rem; letter-spacing: 0.1em; color: #A5B4FC; margin-bottom: 1rem; font-weight:700;">{side_label}</span>
+                <p class="flashcard-text">{card_content}</p>
+            </div>
+            """, unsafe_allow_html=True)
+
+            col_btn1, col_btn2, col_btn3 = st.columns([1, 1.2, 1])
+            with col_btn1:
+                if st.button("Previous", disabled=(curr_idx == 0), use_container_width=True):
+                    st.session_state.current_fc_index -= 1
+                    st.session_state.fc_flipped = False
+                    st.rerun()
+            with col_btn2:
+                if st.button("Flip Card", type="primary", use_container_width=True):
+                    st.session_state.fc_flipped = not st.session_state.fc_flipped
+                    st.rerun()
+            with col_btn3:
+                if st.button("Next", disabled=(curr_idx == total_cards - 1), use_container_width=True):
+                    st.session_state.current_fc_index += 1
+                    st.session_state.fc_flipped = False
+                    st.rerun()
+        else:
+            st.info("No active flashcards. Generate a deck on the left to start testing your memory!")
+
+# --- TAB 3: QUIZZES ---
+with tab_quiz:
+    st.header("AI Multiple-Choice Quiz Generator")
+    st.write("The best way to lock in information is testing. Generate conceptual multiple-choice quizzes complete with deep explanations on incorrect choices.")
+
+    col_q1, col_q2 = st.columns([1, 1.5])
+    with col_q1:
+        st.markdown("### Quiz Parameters")
+        quiz_topic = st.text_input("Quiz Topic / Text Material:", placeholder="e.g., Mitochondria function, Newton's Laws of Motion, Python list comprehension")
+        quiz_difficulty = st.selectbox("Select Difficulty:", ["Conceptual Beginner", "Intermediate Application", "Complex Advanced Challenges"])
+        generate_quiz_btn = st.button("Create Dynamic Quiz", type="primary")
+
+        if generate_quiz_btn and quiz_topic:
+            with st.spinner("Authoring academic quiz items..."):
+                prompt = (
+                    f"Create a 3-question multiple-choice quiz about '{quiz_topic}' calibrated for {quiz_difficulty} level. "
+                    f"Format the quiz strictly as a JSON array of objects. Each object must have exactly these keys: "
+                    f"'question' (the question string), 'options' (an array of exactly 4 strings representing potential choices), "
+                    f"'answer' (the exact string of the correct option matching one of the options array elements), "
+                    f"'explanation' (why this answer is correct, and why other common misconceptions are false). "
+                    f"Output ONLY raw parseable JSON."
+                )
+                raw_quiz_json = call_ai(prompt, "You are an elite professor who designs challenging, educational multiple-choice exams.")
+
+                cleaned_quiz_json = raw_quiz_json.strip()
+                if cleaned_quiz_json.startswith("```json"):
+                    cleaned_quiz_json = cleaned_quiz_json[7:]
+                if cleaned_quiz_json.endswith("```"):
+                    cleaned_quiz_json = cleaned_quiz_json[:-3]
+                cleaned_quiz_json = cleaned_quiz_json.strip()
+
+                try:
+                    st.session_state.current_quiz = json.loads(cleaned_quiz_json)
+                    st.session_state.quiz_answers = {}
+                    st.session_state.quiz_submitted = False
+                    st.success("Quiz generated! Check the board on the right.")
+                except Exception:
+                    st.error("Failed to parse quiz format. Using safety backup quiz.")
+                    st.session_state.current_quiz = json.loads(generate_mock_response(f"quiz about {quiz_topic}"))
+                    st.session_state.quiz_answers = {}
+                    st.session_state.quiz_submitted = False
+
+    with col_q2:
+        st.markdown("### Exam Terminal")
+        if st.session_state.current_quiz:
+            with st.form("quiz_form"):
+                for i, q in enumerate(st.session_state.current_quiz):
+                    st.markdown(f"**Question {i+1}:** {q['question']}")
+                    st.session_state.quiz_answers[i] = st.radio(
+                        f"Select your answer for Q{i+1}:",
+                        options=q['options'],
+                        key=f"q_{i}_radio",
+                        index=0
+                    )
+                    st.markdown("---")
+                submit_quiz = st.form_submit_button("Submit Exam Paper")
+                if submit_quiz:
+                    st.session_state.quiz_submitted = True
+
+            if st.session_state.quiz_submitted:
+                st.markdown("### 📊 Exam Results & Analysis")
+                score = 0
+                for i, q in enumerate(st.session_state.current_quiz):
+                    user_ans = st.session_state.quiz_answers[i]
+                    correct_ans = q['answer']
+                    if user_ans == correct_ans:
+                        score += 1
+                        st.success(f"✓ **Question {i+1}: Correct!**")
+                        st.write(f"**Your Choice:** {user_ans}")
+                    else:
+                        st.error(f"X **Question {i+1}: Incorrect**")
+                        st.write(f"**Your Choice:** {user_ans}")
+                        st.write(f"**Correct Choice:** {correct_ans}")
+                        st.info(f"💡 **Explanatory Concept Breakdown:** {q['explanation']}")
+                    st.markdown("---")
+
+                percentage = int((score / len(st.session_state.current_quiz)) * 100)
+                st.metric(label="Final Score", value=f"{score}/{len(st.session_state.current_quiz)}", delta=f"{percentage}%")
+                if percentage == 100:
+                    st.balloons()
+        else:
+            st.info("No active quiz session. Enter a topic and click 'Create Dynamic Quiz' to generate exam questions.")
+
+# --- TAB 4: STUDY PLANNER ---
+with tab_planner:
+    st.header("Personalized Pomodoro Study Planner")
+    st.write("Input what you need to master and how much time you have. Our system will generate a custom breakdown, distributing your focus with built-in rests to maximize retention.")
+
+    col_p_left, col_p_right = st.columns([1, 1.5])
+    with col_p_left:
+        st.markdown("### Parameters")
+        subject_name = st.text_input("What subject/exam are you preparing for?", placeholder="e.g., AP Chemistry Final, Coding Interview, History Essay")
+        time_available = st.number_input("Available study time (in minutes):", min_value=30, max_value=480, value=120, step=30)
+        motivation_level = st.select_slider(
+            "Current focus / energy level:",
+            options=["Extremely Fatigued", "Casual Review", "Highly Focused", "Panic Mode (Exam Tomorrow!)"]
+        )
+        generate_plan_btn = st.button("Generate Study Plan", type="primary")
+
+    with col_p_right:
+        st.markdown("### Custom Interactive Schedule")
+        if generate_plan_btn and subject_name:
+            with st.spinner("Calculating optimal focus cycles..."):
+                prompt = (
+                    f"Create a custom study plan for the subject '{subject_name}' utilizing {time_available} total minutes. "
+                    f"The user's mindset/energy state is '{motivation_level}'. Design step-by-step sessions incorporating the Pomodoro technique "
+                    f"(alternating work/breaks). Include active recall tips, structure the response in clean markdown with clear tables, and provide three expert "
+                    f"study heuristics for the topic."
+                )
+                study_plan = call_ai(prompt, "You are a cognitive psychologist specializing in student productivity and optimal learning architectures.")
+            with st.container(border=True):
+                st.markdown(study_plan)
+        elif not subject_name:
+            st.info("Configure your preparation goal on the left to output your tailored Pomodoro calendar.")
+
+# --- TAB 5: AI STUDY BUDDY CHAT ---
+with tab_chat:
+    st.header("AI Study Buddy")
+    st.write("Ask follow-up questions, request specific mathematical derivations, verify arguments, or clear up confusion interactively.")
+
+    chat_container = st.container(height=400)
+    with chat_container:
+        for message in st.session_state.chat_history:
+            role_icon = "🤖" if message["role"] == "assistant" else "👤"
+            with st.chat_message(message["role"], avatar=role_icon):
+                st.write(message["content"])
+
+    if user_message := st.chat_input("Ask your Study Buddy anything..."):
+        with chat_container:
+            with st.chat_message("user", avatar="👤"):
+                st.write(user_message)
+        st.session_state.chat_history.append({"role": "user", "content": user_message})
+
+        with chat_container:
+            with st.chat_message("assistant", avatar="🤖"):
+                with st.spinner("Formulating response..."):
+                    context_history = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in st.session_state.chat_history[-5:]])
+                    prompt = (
+                        f"The following is a dialogue exchange between a student and an expert AI Academic Tutor.\n"
+                        f"{context_history}\n"
+                        f"Formulate a helpful, highly accurate explanation for the student's final question."
+                    )
+                    ai_reply = call_ai(prompt, "You are an outstanding academic mentor who provides supportive, structured, and deep explanations.")
+                    st.write(ai_reply)
+        st.session_state.chat_history.append({"role": "assistant", "content": ai_reply})
+        st.rerun()
+
+    st.markdown("")
+    if st.button("Reset Dialogue History"):
+        st.session_state.chat_history = [
+            {"role": "assistant", "content": "Hi there! I am your AI Study Buddy. Ask me to explain a formula, query a concept, or test your knowledge!"}
+        ]
+        st.rerun()
+
+# --- TAB 6: SEARCH HISTORY (new) ---
+with tab_history:
+    st.header("Search History")
+    st.write("Every search you make from the search bar is saved here. Re-open an answer, search it again, or delete it.")
+
+    history = st.session_state.search_history
+
+    if not history:
+        st.info("No searches yet. Use the search bar at the top to get started!")
+    else:
+        h1, h2, h3 = st.columns([3, 1, 1])
+        with h1:
+            filter_text = st.text_input("Filter history", placeholder="Type to filter saved searches...", label_visibility="collapsed")
+        with h2:
+            st.download_button(
+                "Export JSON",
+                data=json.dumps(history, ensure_ascii=False, indent=2),
+                file_name="aegis_search_history.json",
+                mime="application/json",
+                use_container_width=True
+            )
+        with h3:
+            if st.button("Clear all", use_container_width=True):
+                st.session_state.search_history = []
+                st.session_state.last_search = None
+                save_history([])
+                st.rerun()
+
+        filtered = [h for h in history if filter_text.lower() in h["query"].lower()] if filter_text else history
+        st.caption(f"Showing {len(filtered)} of {len(history)} saved searches")
+
+        for entry in filtered:
+            with st.expander(f"🔎 {entry['query']}  ·  {entry['timestamp']}"):
+                st.markdown(entry["answer"])
+                b1, b2, _ = st.columns([1, 1, 4])
+                with b1:
+                    if st.button("Search again", key=f"again_{entry['id']}"):
+                        st.session_state.pending_query = entry["query"]
+                        st.rerun()
+                with b2:
+                    if st.button("Delete", key=f"del_{entry['id']}"):
+                        st.session_state.search_history = [h for h in st.session_state.search_history if h["id"] != entry["id"]]
+                        if st.session_state.last_search and st.session_state.last_search["id"] == entry["id"]:
+                            st.session_state.last_search = None
+                        save_history(st.session_state.search_history)
+                        st.rerun()

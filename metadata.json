@@ -1,0 +1,6 @@
+{
+  "name": "Aegis Study",
+  "description": "AI-powered study companion with quick search, concept simplifier, interactive flashcards, dynamic quizzes, Pomodoro study planner, and tutor chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

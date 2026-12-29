@@ -1,0 +1,112 @@
+<resources>
+    <string name="app_name">Aegis Study</string>
+    <string name="firebase_notice_banner">Sample responses — connect Firebase to enable live Gemini AI.</string>
+    <string name="firebase_notice_short">Sample Mode · Enable Firebase for Gemini</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_simplify">Simplify</string>
+    <string name="nav_cards">Cards</string>
+    <string name="nav_quiz">Quiz</string>
+    <string name="nav_buddy">Buddy</string>
+
+    <!-- Home -->
+    <string name="hero_badge">STUDY COMPANION</string>
+    <string name="hero_title">Aegis Study</string>
+    <string name="hero_subtitle">Simplify dense ideas, drill active recall, test yourself, and plan focused sessions.</string>
+    <string name="search_placeholder">Search any topic, formula, or question…</string>
+    <string name="search_action">Search</string>
+    <string name="search_result_saved">Saved to Search History</string>
+    <string name="quick_tools_title">Study Toolkit</string>
+    <string name="tool_planner_title">Study Planner</string>
+    <string name="tool_planner_desc">Pomodoro schedules &amp; timer</string>
+    <string name="tool_history_title">Search History</string>
+    <string name="tool_history_desc">Filter, export &amp; reopen</string>
+    <string name="tool_simplify_title">Concept Simplifier</string>
+    <string name="tool_simplify_desc">ELI5 analogies &amp; breakdowns</string>
+    <string name="tool_flashcards_title">Flashcards</string>
+    <string name="tool_flashcards_desc">Active-recall flip decks</string>
+    <string name="recent_searches_title">Recent Searches</string>
+    <string name="view_all">View all</string>
+
+    <!-- Simplify -->
+    <string name="simplify_title">Concept Simplifier</string>
+    <string name="simplify_subtitle">Turn textbook paragraphs or tough theories into memorable analogies tailored to your level.</string>
+    <string name="simplify_input_label">Topic, formula, or pasted text</string>
+    <string name="simplify_input_placeholder">e.g., Quantum Entanglement, Photosynthesis, Black-Scholes Model…</string>
+    <string name="simplify_level_label">Explanation Level</string>
+    <string name="simplify_button">Simplify Concept</string>
+    <string name="simplify_result_title">Simplified Intuition</string>
+    <string name="simplify_empty_hint">Enter a concept above or pick a quick topic to generate a structured breakdown.</string>
+
+    <!-- Flashcards -->
+    <string name="cards_title">Flashcard Decks</string>
+    <string name="cards_subtitle">Generate interactive decks and flip cards to strengthen active recall.</string>
+    <string name="cards_topic_label">Topic or study notes</string>
+    <string name="cards_topic_placeholder">e.g., Mitosis steps, Big O notation, French Revolution</string>
+    <string name="cards_count_label">Cards to generate: %1$d</string>
+    <string name="cards_generate_btn">Generate Deck</string>
+    <string name="cards_front_label">QUESTION · FRONT</string>
+    <string name="cards_back_label">ANSWER · BACK</string>
+    <string name="cards_flip">Flip Card</string>
+    <string name="cards_prev">Previous</string>
+    <string name="cards_next">Next</string>
+    <string name="cards_progress">Card %1$d of %2$d</string>
+    <string name="cards_saved_decks">Saved Decks</string>
+    <string name="cards_empty_title">Ready to test your recall?</string>
+    <string name="cards_empty_subtitle">Generate a flashcard deck above and tap cards to flip between question and answer.</string>
+    <string name="cards_tap_to_flip">Tap card to flip</string>
+
+    <!-- Quiz -->
+    <string name="quiz_title">Dynamic Quizzes</string>
+    <string name="quiz_subtitle">Lock in knowledge with conceptual multiple-choice questions and detailed explanations.</string>
+    <string name="quiz_topic_label">Quiz topic or material</string>
+    <string name="quiz_topic_placeholder">e.g., Newton\'s Laws, Mitochondria, Python lists</string>
+    <string name="quiz_difficulty_label">Difficulty Level</string>
+    <string name="quiz_generate_btn">Create Quiz</string>
+    <string name="quiz_submit_btn">Submit Quiz</string>
+    <string name="quiz_results_title">Results &amp; Explanations</string>
+    <string name="quiz_score_label">Final Score</string>
+    <string name="quiz_correct">Correct</string>
+    <string name="quiz_incorrect">Incorrect</string>
+    <string name="quiz_past_title">Recent Attempts</string>
+    <string name="quiz_retake">Try Another Topic</string>
+
+    <!-- Planner -->
+    <string name="planner_title">Study Planner</string>
+    <string name="planner_subtitle">Build a balanced Pomodoro schedule based on your available time and current energy.</string>
+    <string name="planner_subject_label">Subject or exam goal</string>
+    <string name="planner_subject_placeholder">e.g., AP Chemistry Final, Algorithms Interview</string>
+    <string name="planner_duration_label">Available time: %1$d min</string>
+    <string name="planner_energy_label">Focus &amp; energy level</string>
+    <string name="planner_generate_btn">Generate Study Plan</string>
+    <string name="planner_timer_title">Pomodoro Focus Timer</string>
+    <string name="planner_saved_title">Saved Plans</string>
+
+    <!-- Chat / Study Buddy -->
+    <string name="buddy_title">Study Buddy</string>
+    <string name="buddy_subtitle">Ask follow-ups, unpack formulas, or verify your intuition.</string>
+    <string name="buddy_input_placeholder">Ask your Study Buddy anything…</string>
+    <string name="buddy_reset">Reset Chat</string>
+    <string name="buddy_welcome">Hi there! I\'m your Aegis Study Buddy. Ask me to explain a formula, unpack a concept, or quiz your understanding.</string>
+
+    <!-- History -->
+    <string name="history_title">Search History</string>
+    <string name="history_subtitle">Every quick search is saved locally on your device.</string>
+    <string name="history_filter_placeholder">Filter saved searches…</string>
+    <string name="history_export">Export JSON</string>
+    <string name="history_clear_all">Clear All</string>
+    <string name="history_search_again">Search Again</string>
+    <string name="history_delete">Delete</string>
+    <string name="history_empty_title">No saved searches yet</string>
+    <string name="history_empty_subtitle">Search any topic from the Home tab and your answers will appear here for quick review.</string>
+    <string name="history_showing">Showing %1$d of %2$d saved searches</string>
+    <string name="history_clear_confirm_title">Clear all search history?</string>
+    <string name="history_clear_confirm_body">This removes all %1$d saved searches from your device.</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="delete">Delete</string>
+    <string name="copy">Copy</string>
+    <string name="copied_toast">Copied to clipboard</string>
+    <string name="back">Back</string>
+</resources>
